@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
+import android.net.Uri;
 import android.os.Build;
 import android.os.IBinder;
 
@@ -76,15 +77,37 @@ public class RotatorService extends Service {
         getSystemService(NotificationManager.class).notify(1, buildNotification(title, s));
     }
 
+    private List<String> loadNames() {
+        List<String> out = new ArrayList<>();
+        SharedPreferences sp = getSharedPreferences("cfg", MODE_PRIVATE);
+        String text = null;
+        String u = sp.getString("file_uri", "");
+        if (!u.isEmpty()) {
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                    getContentResolver().openInputStream(Uri.parse(u))))) {
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = r.readLine()) != null) sb.append(line).append('\n');
+                text = sb.toString();
+            } catch (Exception e) {
+                text = null;
+            }
+        }
+        if (text == null) text = sp.getString("names", "");
+        for (String s : text.split("\n")) {
+            s = s.trim();
+            if (s.isEmpty() || s.startsWith("#")) continue;
+            if (s.endsWith(".conf")) s = s.substring(0, s.length() - 5);
+            out.add(s);
+        }
+        return out;
+    }
+
     private void loop() {
         try {
             SharedPreferences sp = getSharedPreferences("cfg", MODE_PRIVATE);
-            List<String> names = new ArrayList<>();
-            for (String s : sp.getString("names", "").split("\n")) {
-                s = s.trim();
-                if (!s.isEmpty()) names.add(s);
-            }
             long interval = sp.getInt("interval", 30) * 1000L;
+            List<String> names = loadNames();
             if (names.isEmpty()) {
                 setStatus("أضف أسماء الأنفاق أولاً");
                 return;
@@ -98,6 +121,13 @@ public class RotatorService extends Service {
 
             int idx = 0;
             while (!stop) {
+                names = loadNames();
+                if (names.isEmpty()) {
+                    setStatus("قائمة الأنفاق فارغة");
+                    Thread.sleep(interval);
+                    continue;
+                }
+
                 if (current != null) {
                     String ip = fetchIp();
                     if (ip != null && !ip.equals(base)) {
@@ -172,4 +202,4 @@ public class RotatorService extends Service {
         getSystemService(NotificationManager.class).cancel(1);
         super.onDestroy();
     }
-        }
+            }
