@@ -3,6 +3,7 @@ package com.example.vpnrotator;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -19,6 +20,7 @@ import java.util.List;
 
 public class RotatorService extends Service {
 
+    private static final String CH = "rotator";
     static volatile String status = "متوقف";
     private volatile boolean stop = false;
     private volatile String current = null;
@@ -40,21 +42,38 @@ public class RotatorService extends Service {
         return START_STICKY;
     }
 
+    private Notification buildNotification(String title, String text) {
+        PendingIntent pi = PendingIntent.getActivity(
+                this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this, CH)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
+                .setSmallIcon(android.R.drawable.ic_lock_lock)
+                .setContentIntent(pi)
+                .setOnlyAlertOnce(true)
+                .setOngoing(true)
+                .build();
+    }
+
     private void startAsForeground() {
-        String ch = "rotator";
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(
-                new NotificationChannel(ch, "VPN Rotator", NotificationManager.IMPORTANCE_LOW));
-        Notification n = new Notification.Builder(this, ch)
-                .setContentTitle("VpnRotator يعمل")
-                .setContentText("مراقبة أنفاق WireGuard")
-                .setSmallIcon(android.R.drawable.ic_lock_lock)
-                .build();
+                new NotificationChannel(CH, "VPN Rotator", NotificationManager.IMPORTANCE_LOW));
+        Notification n = buildNotification("VpnRotator يعمل", "مراقبة أنفاق WireGuard");
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         } else {
             startForeground(1, n);
         }
+    }
+
+    private void setStatus(String s) {
+        status = s;
+        if (stop) return;
+        String c = current;
+        String title = c != null ? "VPN: " + c : "VpnRotator";
+        getSystemService(NotificationManager.class).notify(1, buildNotification(title, s));
     }
 
     private void loop() {
@@ -67,11 +86,11 @@ public class RotatorService extends Service {
             }
             long interval = sp.getInt("interval", 30) * 1000L;
             if (names.isEmpty()) {
-                status = "أضف أسماء الأنفاق أولاً";
+                setStatus("أضف أسماء الأنفاق أولاً");
                 return;
             }
 
-            status = "إطفاء كل الأنفاق وقياس الآي بي الحقيقي...";
+            setStatus("إطفاء كل الأنفاق وقياس الآي بي الحقيقي...");
             for (String n : names) send(n, false);
             Thread.sleep(4000);
             String base = fetchIp();
@@ -82,11 +101,11 @@ public class RotatorService extends Service {
                 if (current != null) {
                     String ip = fetchIp();
                     if (ip != null && !ip.equals(base)) {
-                        status = "متصل: " + current + "\nIP: " + ip;
+                        setStatus("متصل: " + current + "\nIP: " + ip);
                         Thread.sleep(interval);
                         continue;
                     }
-                    status = "فشل " + current + "، جاري التبديل...";
+                    setStatus("فشل " + current + "، جاري التبديل...");
                     send(current, false);
                     current = null;
                     Thread.sleep(1500);
@@ -96,13 +115,13 @@ public class RotatorService extends Service {
                 for (int t = 0; t < names.size() && !stop; t++) {
                     String n = names.get(idx % names.size());
                     idx++;
-                    status = "تجربة: " + n;
+                    setStatus("تجربة: " + n);
                     send(n, true);
                     Thread.sleep(7000);
                     String ip = fetchIp();
                     if (ip != null && !ip.equals(base)) {
                         current = n;
-                        status = "متصل: " + n + "\nIP: " + ip;
+                        setStatus("متصل: " + n + "\nIP: " + ip);
                         found = true;
                         break;
                     }
@@ -111,7 +130,7 @@ public class RotatorService extends Service {
                 }
 
                 if (!stop) {
-                    if (!found) status = "كل الأنفاق فشلت. إعادة المحاولة...";
+                    if (!found) setStatus("كل الأنفاق فشلت. إعادة المحاولة...");
                     Thread.sleep(interval);
                 }
             }
@@ -150,6 +169,7 @@ public class RotatorService extends Service {
         if (worker != null) worker.interrupt();
         if (current != null) send(current, false);
         status = "متوقف";
+        getSystemService(NotificationManager.class).cancel(1);
         super.onDestroy();
     }
-                      }
+        }
